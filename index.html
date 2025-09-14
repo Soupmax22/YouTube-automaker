@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Browser Video Editor</title>
+<style>
+  body { font-family: Arial, sans-serif; padding: 20px; background: #f0f0f0; }
+  h1 { text-align: center; }
+  input, button { margin: 10px 0; display: block; }
+  video { width: 100%; max-width: 600px; margin-top: 20px; }
+</style>
+</head>
+<body>
+
+<h1>Browser Video Editor</h1>
+
+<h3>Upload Video Clips</h3>
+<input type="file" id="videoFiles" multiple accept="video/*">
+
+<h3>Upload Background Music (optional)</h3>
+<input type="file" id="bgMusic" accept="audio/*">
+
+<h3>Text Overlay</h3>
+<input type="text" id="overlayText" placeholder="Enter overlay text">
+
+<button id="renderBtn">Render Video</button>
+
+<h3>Preview</h3>
+<video id="preview" controls></video>
+
+<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
+<script>
+const { createFFmpeg, fetchFile } = FFmpeg;
+const ffmpeg = createFFmpeg({ log: true });
+
+const videoFilesInput = document.getElementById('videoFiles');
+const bgMusicInput = document.getElementById('bgMusic');
+const overlayTextInput = document.getElementById('overlayText');
+const renderBtn = document.getElementById('renderBtn');
+const preview = document.getElementById('preview');
+
+renderBtn.onclick = async () => {
+  if (!ffmpeg.isLoaded()) await ffmpeg.load();
+
+  const files = videoFilesInput.files;
+  if (files.length === 0) return alert('Upload at least one video clip');
+
+  // Write video files to ffmpeg FS
+  for (let i = 0; i < files.length; i++) {
+    ffmpeg.FS('writeFile', `input${i}.mp4`, await fetchFile(files[i]));
+  }
+
+  // Concat filter
+  let concatFilter = '';
+  let inputArgs = [];
+  for (let i = 0; i < files.length; i++) {
+    inputArgs.push('-i', `input${i}.mp4`);
+    concatFilter += `[${i}:v:0][${i}:a:0]`;
+  }
+  concatFilter += `concat=n=${files.length}:v=1:a=1[outv][outa]`;
+
+  // Text overlay
+  const overlayText = overlayTextInput.value;
+  let vfArgs = overlayText ? `drawtext=text='${overlayText}':fontcolor=white:fontsize=48:x=(w-text_w)/2:y=(h-text_h)/2` : null;
+
+  // Background music
+  let musicArgs = [];
+  if (bgMusicInput.files.length > 0) {
+    ffmpeg.FS('writeFile', 'bg.mp3', await fetchFile(bgMusicInput.files[0]));
+    musicArgs = ['-i', 'bg.mp3', '-filter_complex', '[outa][1:a]amix=inputs=2:duration=first[aout]', '-map', '[outv]', '-map', '[aout]'];
+  }
+
+  // Run ffmpeg
+  const args = [...inputArgs, '-filter_complex', concatFilter];
+  if (vfArgs) args.push('-vf', vfArgs);
+  if (musicArgs.length > 0) args.push(...musicArgs);
+  args.push('output.mp4');
+
+  await ffmpeg.run(...args);
+
+  const data = ffmpeg.FS('readFile', 'output.mp4');
+  const videoURL = URL.createObjectURL(new Blob([data.buffer], { type: 'video/mp4' }));
+  preview.src = videoURL;
+};
+</script>
+
+</body>
+</html>
